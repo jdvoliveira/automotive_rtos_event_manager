@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <iostream>
 #include <random>
 #include <thread>
@@ -25,6 +26,92 @@ void print_state(const SystemState& state) {
               << " usb=" << (state.usb_connected ? 1 : 0)
               << "\n";
 }
+
+struct RuntimeMetrics {
+    std::size_t processed_events{0};
+
+    std::size_t speed_events{0};
+    std::size_t battery_events{0};
+    std::size_t temperature_events{0};
+    std::size_t obstacle_events{0};
+    std::size_t bluetooth_events{0};
+    std::size_t usb_events{0};
+
+    std::size_t info_alerts{0};
+    std::size_t warning_alerts{0};
+    std::size_t critical_alerts{0};
+
+    long long total_latency_us{0};
+    long long max_latency_us{0};
+
+    void record_event(const Event& event, long long latency_us) {
+        ++processed_events;
+        total_latency_us += latency_us;
+        max_latency_us = std::max(max_latency_us, latency_us);
+
+        switch (event.type) {
+            case EventType::Speed:
+                ++speed_events;
+                break;
+            case EventType::BatteryLevel:
+                ++battery_events;
+                break;
+            case EventType::Temperature:
+                ++temperature_events;
+                break;
+            case EventType::ObstacleDistance:
+                ++obstacle_events;
+                break;
+            case EventType::BluetoothStatus:
+                ++bluetooth_events;
+                break;
+            case EventType::UsbStatus:
+                ++usb_events;
+                break;
+        }
+    }
+
+    void record_alert(const Alert& alert) {
+        switch (alert.severity) {
+            case AlertSeverity::Info:
+                ++info_alerts;
+                break;
+            case AlertSeverity::Warning:
+                ++warning_alerts;
+                break;
+            case AlertSeverity::Critical:
+                ++critical_alerts;
+                break;
+        }
+    }
+
+    double average_latency_us() const {
+        if (processed_events == 0) {
+            return 0.0;
+        }
+        return static_cast<double>(total_latency_us) / static_cast<double>(processed_events);
+    }
+
+    void print_summary() const {
+        std::cout << "\n=== Runtime Metrics ===\n";
+        std::cout << "Processed events: " << processed_events << "\n";
+        std::cout << "Average latency: " << average_latency_us() << " us\n";
+        std::cout << "Max latency: " << max_latency_us << " us\n";
+
+        std::cout << "\nEvent counts by type:\n";
+        std::cout << "  Speed: " << speed_events << "\n";
+        std::cout << "  BatteryLevel: " << battery_events << "\n";
+        std::cout << "  Temperature: " << temperature_events << "\n";
+        std::cout << "  ObstacleDistance: " << obstacle_events << "\n";
+        std::cout << "  BluetoothStatus: " << bluetooth_events << "\n";
+        std::cout << "  UsbStatus: " << usb_events << "\n";
+
+        std::cout << "\nAlert counts by severity:\n";
+        std::cout << "  Info: " << info_alerts << "\n";
+        std::cout << "  Warning: " << warning_alerts << "\n";
+        std::cout << "  Critical: " << critical_alerts << "\n";
+    }
+};
 } // namespace
 
 class SensorTask : public PeriodicTask {
@@ -166,6 +253,7 @@ int main() {
     EventQueue<Event> event_queue;
     SystemStateStore state_store;
     AlertManager alert_manager;
+    RuntimeMetrics metrics;
 
     SensorTask sensor_task(event_queue, std::chrono::milliseconds(100));
     ConnectivityTask connectivity_task(event_queue, std::chrono::milliseconds(500));
@@ -176,26 +264,28 @@ int main() {
     const auto demo_start = std::chrono::steady_clock::now();
     const auto demo_duration = std::chrono::seconds(10);
 
-    std::size_t processed_events = 0;
     std::size_t state_print_counter = 0;
 
     while (std::chrono::steady_clock::now() - demo_start < demo_duration) {
         Event event = event_queue.wait_and_pop();
 
         const auto now = std::chrono::steady_clock::now();
-        const auto latency =
-            std::chrono::duration_cast<std::chrono::milliseconds>(now - event.timestamp);
+        const auto latency_us =
+            std::chrono::duration_cast<std::chrono::microseconds>(now - event.timestamp).count();
 
         state_store.update_from_event(event);
         SystemState current_state = state_store.snapshot();
 
+        metrics.record_event(event, latency_us);
+
         std::cout << "[EVENT] source=" << event.source
                   << " type=" << to_string(event.type)
                   << " value=" << event.value
-                  << " latency=" << latency.count() << "ms\n";
+                  << " latency=" << latency_us << "us\n";
 
         const auto alerts = alert_manager.evaluate(event, current_state);
         for (const auto& alert : alerts) {
+            metrics.record_alert(alert);
             std::cout << "[ALERT] severity=" << to_string(alert.severity)
                       << " message=\"" << alert.message << "\"\n";
         }
@@ -203,19 +293,18 @@ int main() {
         if (++state_print_counter % 5 == 0) {
             print_state(current_state);
         }
-
-        ++processed_events;
     }
 
     sensor_task.stop();
     connectivity_task.stop();
 
-    std::cout << "\n=== Final Stats ===\n";
-    std::cout << "Processed events: " << processed_events << "\n";
+    std::cout << "\n=== Task Stats ===\n";
     std::cout << "SensorTask executions: " << sensor_task.execution_count() << "\n";
     std::cout << "SensorTask deadline misses: " << sensor_task.deadline_miss_count() << "\n";
     std::cout << "ConnectivityTask executions: " << connectivity_task.execution_count() << "\n";
     std::cout << "ConnectivityTask deadline misses: " << connectivity_task.deadline_miss_count() << "\n";
+
+    metrics.print_summary();
 
     return 0;
 }
