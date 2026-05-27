@@ -1,4 +1,6 @@
+#include "alert_manager.hpp"
 #include "event_queue.hpp"
+#include "system_state_store.hpp"
 #include "task.hpp"
 #include "types.hpp"
 
@@ -11,6 +13,17 @@
 namespace {
 double clamp(double value, double min_value, double max_value) {
     return std::max(min_value, std::min(value, max_value));
+}
+
+void print_state(const SystemState& state) {
+    std::cout << "[STATE] "
+              << "speed=" << state.speed
+              << " battery=" << state.battery_level
+              << " temp=" << state.temperature
+              << " obstacle=" << state.obstacle_distance
+              << " bt=" << (state.bluetooth_connected ? 1 : 0)
+              << " usb=" << (state.usb_connected ? 1 : 0)
+              << "\n";
 }
 } // namespace
 
@@ -67,13 +80,13 @@ private:
         current_battery_ -= 0.05;
         current_battery_ = clamp(current_battery_, 0.0, 100.0);
 
-        // Temperature loosely follows speed + small random noise
+        // Temperature changes based on speed
         const double target_temperature = 35.0 + (current_speed_ / 130.0) * 75.0;
         current_temperature_ += (target_temperature - current_temperature_) * 0.12;
         current_temperature_ += delta_temp_noise_dist_(rng_);
         current_temperature_ = clamp(current_temperature_, 20.0, 120.0);
 
-        // Obstacle distance usually changes gradually
+        // Obstacle distance changes randomly
         current_obstacle_distance_ += delta_obstacle_dist_(rng_);
 
         // Occasionally simulate a dangerous close obstacle
@@ -151,6 +164,8 @@ private:
 
 int main() {
     EventQueue<Event> event_queue;
+    SystemStateStore state_store;
+    AlertManager alert_manager;
 
     SensorTask sensor_task(event_queue, std::chrono::milliseconds(100));
     ConnectivityTask connectivity_task(event_queue, std::chrono::milliseconds(500));
@@ -162,6 +177,7 @@ int main() {
     const auto demo_duration = std::chrono::seconds(10);
 
     std::size_t processed_events = 0;
+    std::size_t state_print_counter = 0;
 
     while (std::chrono::steady_clock::now() - demo_start < demo_duration) {
         Event event = event_queue.wait_and_pop();
@@ -170,10 +186,23 @@ int main() {
         const auto latency =
             std::chrono::duration_cast<std::chrono::milliseconds>(now - event.timestamp);
 
+        state_store.update_from_event(event);
+        SystemState current_state = state_store.snapshot();
+
         std::cout << "[EVENT] source=" << event.source
                   << " type=" << to_string(event.type)
                   << " value=" << event.value
                   << " latency=" << latency.count() << "ms\n";
+
+        const auto alerts = alert_manager.evaluate(event, current_state);
+        for (const auto& alert : alerts) {
+            std::cout << "[ALERT] severity=" << to_string(alert.severity)
+                      << " message=\"" << alert.message << "\"\n";
+        }
+
+        if (++state_print_counter % 5 == 0) {
+            print_state(current_state);
+        }
 
         ++processed_events;
     }

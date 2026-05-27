@@ -25,11 +25,41 @@ inline std::string to_string(EventType type) {
     }
 }
 
+enum class AlertSeverity {
+    Info,
+    Warning,
+    Critical
+};
+
+inline std::string to_string(AlertSeverity severity) {
+    switch (severity) {
+        case AlertSeverity::Info: return "Info";
+        case AlertSeverity::Warning: return "Warning";
+        case AlertSeverity::Critical: return "Critical";
+        default: return "Unknown";
+    }
+}
+
 struct Event {
     EventType type;
     double value;
     std::chrono::steady_clock::time_point timestamp;
     std::string source;
+};
+
+struct Alert {
+    AlertSeverity severity;
+    std::string message;
+    std::chrono::steady_clock::time_point timestamp;
+};
+
+struct SystemState {
+    double speed{0.0};
+    double battery_level{100.0};
+    double temperature{25.0};
+    double obstacle_distance{100.0};
+    bool bluetooth_connected{false};
+    bool usb_connected{false};
 };
 
 #endif
