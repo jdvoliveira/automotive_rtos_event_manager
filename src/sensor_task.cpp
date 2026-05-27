@@ -21,19 +21,23 @@ void SensorTask::execute() {
     switch (event_index_ % 4) {
         case 0:
             event.type = EventType::Speed;
+            event.priority = EventPriority::Normal;
             event.value = current_speed_;
             break;
         case 1:
             event.type = EventType::BatteryLevel;
+            event.priority = EventPriority::Normal;
             event.value = current_battery_;
             break;
         case 2:
             event.type = EventType::Temperature;
+            event.priority = EventPriority::High;
             event.value = current_temperature_;
             break;
         case 3:
         default:
             event.type = EventType::ObstacleDistance;
+            event.priority = EventPriority::High;
             event.value = current_obstacle_distance_;
             break;
     }

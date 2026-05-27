@@ -52,9 +52,10 @@ int main() {
         metrics.record_event(event, latency_us);
 
         std::cout << "[EVENT] source=" << event.source
-                  << " type=" << to_string(event.type)
-                  << " value=" << event.value
-                  << " latency=" << latency_us << "us\n";
+                << " type=" << to_string(event.type)
+                << " priority=" << to_string(event.priority)
+                << " value=" << event.value
+                << " latency=" << latency_us << "us\n";
 
         const auto alerts = alert_manager.evaluate(event, current_state);
         for (const auto& alert : alerts) {

@@ -25,6 +25,21 @@ inline std::string to_string(EventType type) {
     }
 }
 
+enum class EventPriority {
+    Low,
+    Normal,
+    High
+};
+
+inline std::string to_string(EventPriority priority) {
+    switch (priority) {
+        case EventPriority::Low: return "Low";
+        case EventPriority::Normal: return "Normal";
+        case EventPriority::High: return "High";
+        default: return "Unknown";
+    }
+}
+
 enum class AlertSeverity {
     Info,
     Warning,
@@ -42,6 +57,7 @@ inline std::string to_string(AlertSeverity severity) {
 
 struct Event {
     EventType type;
+    EventPriority priority;
     double value;
     std::chrono::steady_clock::time_point timestamp;
     std::string source;

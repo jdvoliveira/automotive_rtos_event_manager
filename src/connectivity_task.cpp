@@ -15,9 +15,11 @@ void ConnectivityTask::execute() {
 
     if (event_index_ % 2 == 0) {
         event.type = EventType::BluetoothStatus;
+        event.priority = EventPriority::Low;
         event.value = bluetooth_connected_ ? 1.0 : 0.0;
     } else {
         event.type = EventType::UsbStatus;
+        event.priority = EventPriority::Low;
         event.value = usb_connected_ ? 1.0 : 0.0;
     }
 
