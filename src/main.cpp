@@ -2,10 +2,17 @@
 #include "task.hpp"
 #include "types.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <iostream>
 #include <random>
 #include <thread>
+
+namespace {
+double clamp(double value, double min_value, double max_value) {
+    return std::max(min_value, std::min(value, max_value));
+}
+} // namespace
 
 class SensorTask : public PeriodicTask {
 public:
@@ -13,13 +20,15 @@ public:
         : PeriodicTask("SensorTask", period),
           queue_(queue),
           rng_(std::random_device{}()),
-          speed_dist_(0.0, 135.0),
-          battery_dist_(10.0, 100.0),
-          temperature_dist_(20.0, 120.0),
-          obstacle_dist_(1.0, 100.0) {}
+          delta_speed_dist_(-8.0, 8.0),
+          delta_temp_noise_dist_(-1.5, 1.5),
+          delta_obstacle_dist_(-6.0, 6.0),
+          critical_obstacle_chance_(0.0, 1.0) {}
 
 protected:
     void execute() override {
+        update_signals();
+
         Event event{};
         event.timestamp = std::chrono::steady_clock::now();
         event.source = name();
@@ -27,20 +36,20 @@ protected:
         switch (event_index_ % 4) {
             case 0:
                 event.type = EventType::Speed;
-                event.value = speed_dist_(rng_);
+                event.value = current_speed_;
                 break;
             case 1:
                 event.type = EventType::BatteryLevel;
-                event.value = battery_dist_(rng_);
+                event.value = current_battery_;
                 break;
             case 2:
                 event.type = EventType::Temperature;
-                event.value = temperature_dist_(rng_);
+                event.value = current_temperature_;
                 break;
             case 3:
             default:
                 event.type = EventType::ObstacleDistance;
-                event.value = obstacle_dist_(rng_);
+                event.value = current_obstacle_distance_;
                 break;
         }
 
@@ -49,12 +58,94 @@ protected:
     }
 
 private:
+    void update_signals() {
+        // Speed changes gradually
+        current_speed_ += delta_speed_dist_(rng_);
+        current_speed_ = clamp(current_speed_, 0.0, 130.0);
+
+        // Battery drains slowly
+        current_battery_ -= 0.05;
+        current_battery_ = clamp(current_battery_, 0.0, 100.0);
+
+        // Temperature loosely follows speed + small random noise
+        const double target_temperature = 35.0 + (current_speed_ / 130.0) * 75.0;
+        current_temperature_ += (target_temperature - current_temperature_) * 0.12;
+        current_temperature_ += delta_temp_noise_dist_(rng_);
+        current_temperature_ = clamp(current_temperature_, 20.0, 120.0);
+
+        // Obstacle distance usually changes gradually
+        current_obstacle_distance_ += delta_obstacle_dist_(rng_);
+
+        // Occasionally simulate a dangerous close obstacle
+        if (critical_obstacle_chance_(rng_) < 0.05) {
+            current_obstacle_distance_ = 3.0 + critical_obstacle_chance_(rng_) * 5.0;
+        }
+
+        current_obstacle_distance_ = clamp(current_obstacle_distance_, 1.0, 100.0);
+    }
+
     EventQueue<Event>& queue_;
     std::mt19937 rng_;
-    std::uniform_real_distribution<double> speed_dist_;
-    std::uniform_real_distribution<double> battery_dist_;
-    std::uniform_real_distribution<double> temperature_dist_;
-    std::uniform_real_distribution<double> obstacle_dist_;
+
+    std::uniform_real_distribution<double> delta_speed_dist_;
+    std::uniform_real_distribution<double> delta_temp_noise_dist_;
+    std::uniform_real_distribution<double> delta_obstacle_dist_;
+    std::uniform_real_distribution<double> critical_obstacle_chance_;
+
+    double current_speed_{50.0};
+    double current_battery_{100.0};
+    double current_temperature_{45.0};
+    double current_obstacle_distance_{40.0};
+
+    std::size_t event_index_{0};
+};
+
+class ConnectivityTask : public PeriodicTask {
+public:
+    ConnectivityTask(EventQueue<Event>& queue, std::chrono::milliseconds period)
+        : PeriodicTask("ConnectivityTask", period),
+          queue_(queue),
+          rng_(std::random_device{}()),
+          toggle_chance_(0.0, 1.0) {}
+
+protected:
+    void execute() override {
+        maybe_toggle_states();
+
+        Event event{};
+        event.timestamp = std::chrono::steady_clock::now();
+        event.source = name();
+
+        if (event_index_ % 2 == 0) {
+            event.type = EventType::BluetoothStatus;
+            event.value = bluetooth_connected_ ? 1.0 : 0.0;
+        } else {
+            event.type = EventType::UsbStatus;
+            event.value = usb_connected_ ? 1.0 : 0.0;
+        }
+
+        ++event_index_;
+        queue_.push(event);
+    }
+
+private:
+    void maybe_toggle_states() {
+        if (toggle_chance_(rng_) < 0.15) {
+            bluetooth_connected_ = !bluetooth_connected_;
+        }
+
+        if (toggle_chance_(rng_) < 0.10) {
+            usb_connected_ = !usb_connected_;
+        }
+    }
+
+    EventQueue<Event>& queue_;
+    std::mt19937 rng_;
+    std::uniform_real_distribution<double> toggle_chance_;
+
+    bool bluetooth_connected_{true};
+    bool usb_connected_{false};
+
     std::size_t event_index_{0};
 };
 
@@ -62,7 +153,10 @@ int main() {
     EventQueue<Event> event_queue;
 
     SensorTask sensor_task(event_queue, std::chrono::milliseconds(100));
+    ConnectivityTask connectivity_task(event_queue, std::chrono::milliseconds(500));
+
     sensor_task.start();
+    connectivity_task.start();
 
     const auto demo_start = std::chrono::steady_clock::now();
     const auto demo_duration = std::chrono::seconds(10);
@@ -85,11 +179,14 @@ int main() {
     }
 
     sensor_task.stop();
+    connectivity_task.stop();
 
     std::cout << "\n=== Final Stats ===\n";
     std::cout << "Processed events: " << processed_events << "\n";
     std::cout << "SensorTask executions: " << sensor_task.execution_count() << "\n";
     std::cout << "SensorTask deadline misses: " << sensor_task.deadline_miss_count() << "\n";
+    std::cout << "ConnectivityTask executions: " << connectivity_task.execution_count() << "\n";
+    std::cout << "ConnectivityTask deadline misses: " << connectivity_task.deadline_miss_count() << "\n";
 
     return 0;
 }
