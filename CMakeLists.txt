@@ -6,6 +6,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 add_executable(automotive_rtos_event_manager
     src/main.cpp
+    src/sensor_task.cpp
+    src/connectivity_task.cpp
 )
 
 target_compile_options(automotive_rtos_event_manager PRIVATE -Wall -Wextra -pedantic)
